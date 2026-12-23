@@ -1,5 +1,8 @@
 # SecretScan
 
+
+🌐 **All tools & guides:** https://cwrk43.github.io/ · **Downloads:** https://github.com/CWRK43/secretscan/releases
+
 **Fast local secret scanner in Rust.** Finds leaked API keys, tokens and
 credentials in files, folders and stdin — before they reach a commit.
 Single binary, standard library only, no network, and the secret itself is
