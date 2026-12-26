@@ -1,14 +1,23 @@
-# SecretScan
 
+<div align="center">
 
-🌐 **All tools & guides:** https://cwrk43.github.io/ · **Downloads:** https://github.com/CWRK43/secretscan/releases
+# ◆ SecretScan
+
+<p><strong>Fast local secret scanner in Rust — find leaked keys and tokens before they reach a commit.</strong></p>
+
+<p><code>Rust · standard library only</code> <code>Single binary</code> <code>Masked output</code> <code>JSON · CI-ready exit codes</code> <code>MIT</code></p>
+
+<p>⬇️ <a href="https://github.com/CWRK43/secretscan/releases"><strong>Downloads</strong></a> · <a href="https://cwrk43.github.io/">All tools &amp; guides</a> · <a href="README.fa.md">فارسی</a></p>
+
+</div>
+
+---
+
 
 **Fast local secret scanner in Rust.** Finds leaked API keys, tokens and
 credentials in files, folders and stdin — before they reach a commit.
 Single binary, standard library only, no network, and the secret itself is
 **never printed**: every finding is masked.
-
-[فارسی](README.fa.md)
 
 ## Install
 
@@ -33,6 +42,8 @@ secretscan --ext rs,py,env .  # only these extensions
 ```
 
 Exit codes are CI-ready: `0` clean, `1` findings, `2` usage/IO error.
+Human output is coloured only on a terminal; set `NO_COLOR` (any value) to
+turn colour off. Piped output and `--json` are always plain.
 
 ## What it detects
 

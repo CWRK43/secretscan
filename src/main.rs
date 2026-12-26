@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -53,16 +53,71 @@ struct Options {
     exts: Option<HashSet<String>>,
 }
 
-fn usage() -> &'static str {
-    "secretscan — fast local secret scanner
+/// ANSI styling for human output. Colour is used only when the stream is a
+/// terminal, `NO_COLOR` is unset (any value disables it, per no-color.org)
+/// and `TERM` is not `dumb`. Piped/redirected output and `--json` are never
+/// coloured, so scripts and CI logs stay plain and parseable.
+#[derive(Clone, Copy)]
+struct Style {
+    color: bool,
+}
 
-USAGE:
+fn color_enabled(is_tty: bool) -> bool {
+    is_tty
+        && env::var_os("NO_COLOR").is_none()
+        && env::var("TERM").map(|t| t != "dumb").unwrap_or(true)
+}
+
+impl Style {
+    fn stdout() -> Self {
+        Style {
+            color: color_enabled(io::stdout().is_terminal()),
+        }
+    }
+    fn stderr() -> Self {
+        Style {
+            color: color_enabled(io::stderr().is_terminal()),
+        }
+    }
+    fn paint(&self, code: &str, text: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text.to_string()
+        }
+    }
+    fn amber(&self, text: &str) -> String {
+        self.paint("1;38;2;255;180;84", text)
+    }
+    fn coral(&self, text: &str) -> String {
+        self.paint("1;38;2;255;122;89", text)
+    }
+    fn mint(&self, text: &str) -> String {
+        self.paint("38;2;94;224;192", text)
+    }
+    fn muted(&self, text: &str) -> String {
+        self.paint("38;2;185;196;232", text)
+    }
+    fn bold(&self, text: &str) -> String {
+        self.paint("1", text)
+    }
+}
+
+fn usage(style: Style) -> String {
+    let rule = style.muted(&"─".repeat(58));
+    format!(
+        "{mark} {title} {version} {dash} fast local secret scanner
+{rule}
+Finds leaked API keys, tokens and credentials in files, folders and stdin.
+Local only, no network; secrets are always masked, never printed in full.
+
+{usage_h}
     secretscan [OPTIONS] [PATH...]
 
 PATH may be a file, a directory (scanned recursively) or \"-\" for stdin.
 With no PATH, the current directory is scanned.
 
-OPTIONS:
+{options_h}
     --json              Machine-readable JSON output
     --redact            Replace secrets in place with ***REDACTED***
                         (a .bak backup is written next to each changed file)
@@ -76,12 +131,33 @@ OPTIONS:
     -h, --help          Show this help
     -V, --version       Show version
 
-EXIT CODES:
-    0  no secrets found
-    1  secrets found
-    2  usage or I/O error
+{examples_h}
+    secretscan .                  scan the current directory
+    secretscan --json src/        JSON output for CI
+    cat file.txt | secretscan -   scan stdin
 
-Secrets are always masked in output; the full value is never printed."
+{env_h}
+    NO_COLOR            Disable coloured output (colour is also off
+                        automatically when output is not a terminal)
+
+{exit_h}
+    0  ✓ no secrets found
+    1  ⚠ secrets found
+    2  ✗ usage or I/O error
+
+{rule}
+Secrets are always masked in output; the full value is never printed.",
+        mark = style.coral("◆"),
+        title = style.bold("secretscan"),
+        version = style.muted(VERSION),
+        dash = style.muted("—"),
+        rule = rule,
+        usage_h = style.amber("USAGE:"),
+        options_h = style.amber("OPTIONS:"),
+        examples_h = style.amber("EXAMPLES:"),
+        env_h = style.amber("ENVIRONMENT:"),
+        exit_h = style.amber("EXIT CODES:"),
+    )
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -895,7 +971,7 @@ fn print_json(findings: &[Finding], files_scanned: usize) {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{}", usage());
+        println!("{}", usage(Style::stdout()));
         return ExitCode::from(0);
     }
     if args.iter().any(|a| a == "-V" || a == "--version") {
@@ -905,7 +981,11 @@ fn main() -> ExitCode {
     let opts = match parse_args(&args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("error: {e}\n\n{}", usage());
+            eprintln!(
+                "{} {e}\n\n{}",
+                Style::stderr().coral("✗ error:"),
+                usage(Style::stderr())
+            );
             return ExitCode::from(2);
         }
     };
@@ -984,24 +1064,46 @@ fn main() -> ExitCode {
     if opts.json {
         print_json(&findings, files_scanned);
     } else {
+        let style = Style::stdout();
+        println!(
+            "{} {} {} {}",
+            style.coral("◆"),
+            style.bold("SecretScan"),
+            style.muted(VERSION),
+            style.muted("· local secret scanner (secrets always masked)")
+        );
+        println!("{}", style.muted(&"─".repeat(58)));
         for f in &findings {
+            // Finding lines keep the stable "path:line:column: [rule] masked"
+            // shape; colour (terminal only) never changes the text itself.
             println!(
                 "{}:{}:{}: [{}] {}",
-                f.path, f.line, f.column, f.rule, f.masked
+                style.mint(&f.path),
+                f.line,
+                f.column,
+                style.amber(f.rule),
+                style.muted(&f.masked)
             );
         }
+        if !findings.is_empty() {
+            println!("{}", style.muted(&"─".repeat(58)));
+        }
         if findings.is_empty() {
-            println!("No secrets found ({files_scanned} file(s) scanned).");
+            println!(
+                "{} No secrets found ({files_scanned} file(s) scanned).",
+                style.mint("✓")
+            );
         } else {
             println!(
-                "\n{} finding(s) in {} file(s) scanned. Secrets are masked; rotate anything real.",
+                "{} {} finding(s) in {} file(s) scanned. Secrets are masked; rotate anything real.",
+                style.coral("⚠"),
                 findings.len(),
                 files_scanned
             );
         }
     }
     for e in &errors {
-        eprintln!("error: {e}");
+        eprintln!("{} {e}", Style::stderr().coral("✗ error:"));
     }
     if !errors.is_empty() && findings.is_empty() {
         ExitCode::from(2)
@@ -1094,6 +1196,36 @@ mod tests {
         assert_eq!(hits.len(), 1);
         let (line, _col) = line_col(content.as_bytes(), hits[0].start);
         assert_eq!(line, 2);
+    }
+
+    #[test]
+    fn style_plain_when_colour_off() {
+        let plain = Style { color: false };
+        assert_eq!(plain.amber("x"), "x");
+        assert!(!usage(plain).contains('\x1b'));
+        let coloured = Style { color: true };
+        assert!(coloured.amber("x").contains("\x1b["));
+        assert!(usage(coloured).contains("\x1b["));
+    }
+
+    #[test]
+    fn usage_keeps_cli_contract() {
+        let help = usage(Style { color: false });
+        for flag in [
+            "--json",
+            "--redact",
+            "--entropy",
+            "--max-size",
+            "--ext",
+            "--allowlist",
+            "--include-binary",
+            "--no-gitignore",
+            "-h, --help",
+            "-V, --version",
+            "NO_COLOR",
+        ] {
+            assert!(help.contains(flag), "help missing {flag}");
+        }
     }
 
     #[test]
